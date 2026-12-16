@@ -2,7 +2,6 @@
 import threading
 import time
 import json
-from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Body
 from fastapi.responses import Response, JSONResponse
@@ -18,9 +17,11 @@ validator = Validator()
 settings = Settings()
 
 
-@asynccontextmanager
-async def lifespan(app):
-    """Единственная async-функция: служебный запуск и остановка FastAPI."""
+app = FastAPI(title="IPFS storage node")
+
+
+def start_application():
+    """Подготовить базу, HTTP-клиент и запустить проверку нод."""
     storage = Storage(settings.database_url)
     for attempt in range(30):
         try:
@@ -31,23 +32,36 @@ async def lifespan(app):
                 raise
             time.sleep(1)
 
-    with httpx.Client(timeout=5) as client:
-        membership = Membership(settings, client)
-        app.state.storage = storage
-        app.state.membership = membership
-        app.state.service = FileService(settings, storage, PeerClient(client), membership)
+    client = httpx.Client(timeout=5)
+    membership = Membership(settings, client)
+    peers = PeerClient(client)
+    service = FileService(settings, storage, peers, membership)
 
-        stop_event = threading.Event()
-        worker = threading.Thread(target=membership.run, args=(stop_event,), daemon=True)
-        worker.start()
-        try:
-            yield
-        finally:
-            stop_event.set()
-            worker.join()
+    app.state.storage = storage
+    app.state.client = client
+    app.state.membership = membership
+    app.state.service = service
+
+    stop_event = threading.Event()
+    worker = threading.Thread(
+        target=membership.run,
+        args=(stop_event,),
+        daemon=True,
+    )
+    app.state.stop_event = stop_event
+    app.state.worker = worker
+    worker.start()
 
 
-app = FastAPI(title="IPFS storage node", lifespan=lifespan)
+def stop_application():
+    """Остановить проверку нод и закрыть HTTP-клиент."""
+    app.state.stop_event.set()
+    app.state.worker.join()
+    app.state.client.close()
+
+
+app.add_event_handler("startup", start_application)
+app.add_event_handler("shutdown", stop_application)
 
 
 def invalid(request, error):
