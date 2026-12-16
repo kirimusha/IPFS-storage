@@ -1,0 +1,79 @@
+x-node: &node
+  build: .
+  init: true
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+    interval: 3s
+    timeout: 2s
+    retries: 30
+  stop_grace_period: 5s
+
+x-db: &db
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_USER: ipfs
+    POSTGRES_PASSWORD: ipfs
+    POSTGRES_DB: ipfs
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U ipfs -d ipfs"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+
+services:
+  db-1:
+    <<: *db
+    volumes: ["pgdata_1:/var/lib/postgresql/data"]
+  db-2:
+    <<: *db
+    volumes: ["pgdata_2:/var/lib/postgresql/data"]
+  node-1:
+    <<: *node
+    environment:
+      NODE_ID: node-1
+      NODE_URL: http://node-1:8000
+      IPFS_PEER: http://node-2:8000
+      DATABASE_URL: postgresql://ipfs:ipfs@db-1:5432/ipfs
+    ports: ["127.0.0.1:8001:8000"]
+    depends_on:
+      db-1: {condition: service_healthy}
+  node-2:
+    <<: *node
+    environment:
+      NODE_ID: node-2
+      NODE_URL: http://node-2:8000
+      IPFS_PEER: http://node-1:8000
+      DATABASE_URL: postgresql://ipfs:ipfs@db-2:5432/ipfs
+    ports: ["127.0.0.1:8002:8000"]
+    depends_on:
+      db-2: {condition: service_healthy}
+  uploader:
+    build: .
+    init: true
+    command: uvicorn uploader.main:app --host 0.0.0.0 --port 8000
+    environment:
+      IPFS_NODE_URL: http://node-1:8000
+    ports: ["127.0.0.1:8080:8000"]
+    depends_on:
+      node-1: {condition: service_healthy}
+      node-2: {condition: service_healthy}
+  db-3:
+    <<: *db
+    profiles: [extra]
+    volumes: ["pgdata_3:/var/lib/postgresql/data"]
+  node-3:
+    <<: *node
+    profiles: [extra]
+    environment:
+      NODE_ID: node-3
+      NODE_URL: http://node-3:8000
+      IPFS_PEER: http://node-1:8000
+      DATABASE_URL: postgresql://ipfs:ipfs@db-3:5432/ipfs
+    ports: ["127.0.0.1:8003:8000"]
+    depends_on:
+      db-3: {condition: service_healthy}
+volumes:
+  pgdata_1:
+  pgdata_2:
+  pgdata_3:

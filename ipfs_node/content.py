@@ -1,52 +1,51 @@
+"""Обработка байтов: чанки, CID, манифест и восстановление файла."""
 import hashlib
 import json
 
 
 def calculate_cid(data):
-    """
-    Вычисляет CID (Content Identifier) для данных в байтах.
-
-    обрабатывает все переданные байты алгоритмом SHA-256 (хешируем данные) и создаёт объект с результатом вычисления.
-    .hexdigest() представляет этот результат строкой из 64 шестнадцатеричных символов - цифр 0–9 и букв a–f
-    """
-    sha256_hash = hashlib.sha256(data).hexdigest() 
+    sha256_hash = hashlib.sha256(data).hexdigest()
     cid = f"sha256:{sha256_hash}"
-    #TODO валидация
     return cid
 
 
 def split_chunks(data, chunk_size):
-    """
-    Разбивает данные в байтах на чанки указанного размера и возвращает список чанков.ƒ
-    """
-    return [data[i:i + chunk_size] for i in range(0, len(data), chunk_size)]
+    chunks = []
+    for start in range(0, len(data), chunk_size):
+        chunk = data[start:start + chunk_size]
+        chunks.append(chunk)
+    return chunks
 
 
-def create_manifest(chunks):
-    """
-    Создаёт манифест с размером файла и CID чанков.
-    """
+def create_manifest(chunks, recording_started_at=None, recording_ended_at=None):
+    size = 0
+    chunk_cids = []
+    for chunk in chunks:
+        size += len(chunk)
+        cid = calculate_cid(chunk)
+        chunk_cids.append(cid)
+
     manifest = {
-        "size": sum(len(chunk) for chunk in chunks),
-        "chunks": [calculate_cid(chunk) for chunk in chunks],
+        "size": size,
+        "chunks": chunk_cids,
     }
+    if recording_started_at is not None:
+        manifest["recording_started_at"] = recording_started_at
+        manifest["recording_ended_at"] = recording_ended_at
     return manifest
 
 
 def serialize_manifest(manifest):
-    """
-    Преобразует манифест в байты json
-    """
-
-    return json.dumps(manifest,
-                      sort_keys=True,
-                      separators=(",", ":")).encode("utf-8")
+    json_text = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+    manifest_bytes = json_text.encode("utf-8")
+    return manifest_bytes
 
 
-chunks = split_chunks(b"abcdefghij", 4)
-manifest = create_manifest(chunks)
-manifest_bytes = serialize_manifest(manifest)
-manifest_cid = calculate_cid(manifest_bytes)
+def assemble_file(manifest, blocks):
+    chunks = []
+    for cid in manifest["chunks"]:
+        chunk = blocks[cid]
+        chunks.append(chunk)
 
-print(manifest_bytes)
-print(manifest_cid)
+    file_bytes = b"".join(chunks)
+    return file_bytes
