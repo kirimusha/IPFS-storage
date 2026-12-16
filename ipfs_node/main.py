@@ -60,8 +60,8 @@ def stop_application():
     app.state.client.close()
 
 
-app.add_event_handler("startup", start_application)
-app.add_event_handler("shutdown", stop_application)
+app.router.add_event_handler("startup", start_application)
+app.router.add_event_handler("shutdown", stop_application)
 
 
 def invalid(request, error):
